@@ -1,0 +1,80 @@
+import io
+import json
+import unittest
+from unittest.mock import patch
+from fivesocket import FiveSocket, FiveSocketError
+
+
+class FakeResponse:
+    def __init__(self, payload: dict):
+        self._raw = json.dumps(payload).encode("utf-8")
+
+    def read(self) -> bytes:
+        return self._raw
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class ClientTests(unittest.TestCase):
+    def test_requires_api_key(self):
+        with patch.dict("os.environ", {}, clear=True):
+            with self.assertRaises(ValueError):
+                FiveSocket()
+
+    def test_get_candles_builds_query_and_auth_header(self):
+        client = FiveSocket(api_key="mt5_live_test")
+        captured = {}
+
+        def fake_urlopen(req, timeout=30.0):
+            captured["url"] = req.full_url
+            captured["auth"] = req.get_header("Authorization")
+            return FakeResponse({"candles": [{"open": "1.1000"}]})
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            res = client.get_candles("acc_123", symbol="EURUSD", timeframe="M15", count=50)
+
+        self.assertEqual(res["candles"][0]["open"], "1.1000")
+        self.assertIn("symbol=EURUSD", captured["url"])
+        self.assertIn("timeframe=M15", captured["url"])
+        self.assertIn("count=50", captured["url"])
+        self.assertEqual(captured["auth"], "Bearer mt5_live_test")
+
+    def test_submit_order_polls_commit_unknown(self):
+        client = FiveSocket(api_key="mt5_live_test")
+        calls = []
+
+        def fake_urlopen(req, timeout=30.0):
+            calls.append((req.get_method(), req.full_url, req.get_header("Idempotency-key")))
+            if len(calls) == 1:
+                return FakeResponse({"outcome": "commit_unknown", "commandId": "cmd_99"})
+            return FakeResponse({"outcome": "filled", "commandId": "cmd_99"})
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen), patch("time.sleep"):
+            res = client.submit_order("acc_123", symbol="EURUSD", side="buy", volume="0.10")
+
+        self.assertEqual(res["outcome"], "filled")
+        self.assertEqual(calls[0][0], "POST")
+        self.assertTrue(calls[0][2])
+        self.assertIn("/execution/commands/cmd_99", calls[1][1])
+
+    def test_http_error_parses_code_and_message(self):
+        import urllib.error
+
+        client = FiveSocket(api_key="mt5_live_test")
+        body = json.dumps({"error": {"code": "prop_limit_exceeded", "message": "Daily loss limit reached"}}).encode()
+        err = urllib.error.HTTPError("https://api.fivesocket.com/v1/accounts", 409, "Conflict", {}, io.BytesIO(body))
+
+        with patch("urllib.request.urlopen", side_effect=err):
+            with self.assertRaises(FiveSocketError) as ctx:
+                client.list_accounts()
+
+        self.assertEqual(ctx.exception.status, 409)
+        self.assertEqual(ctx.exception.code, "prop_limit_exceeded")
+
+
+if __name__ == "__main__":
+    unittest.main()
