@@ -16,7 +16,7 @@ This package uses Python's standard library only. Nothing to compile, no C exten
 ## Install
 
 ```bash
-pip install git+https://github.com/fivesocket/fivesocket-python.git
+pip install fivesocket
 ```
 
 Or copy `fivesocket/client.py` directly into your project. It is one file and needs Python 3.10+.
