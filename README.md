@@ -1,8 +1,8 @@
 # fivesocket-python
 
-Call your MetaTrader 5 account from Python on macOS, Linux, Docker, or Windows over HTTPS. No Windows PC, no VPS, no Wine setup, and no open MT5 terminal.
+Call your MetaTrader 5 account from Python on macOS, Linux, Docker, or Windows over HTTPS using the [FiveSocket MT5 REST API](https://fivesocket.com/mt5-rest-api). No Windows PC, no VPS, no Wine setup, and no open MT5 terminal.
 
-If you have ever run `pip install MetaTrader5` on a Mac or a Linux container and hit `No matching distribution found for MetaTrader5`, this is the hosted alternative. MetaQuotes only ships Windows wheels for the official package. FiveSocket runs the MT5 terminal on our side and exposes your broker account through a standard REST API.
+If you have ever run `pip install MetaTrader5` on a Mac or a Linux container and hit `No matching distribution found for MetaTrader5`, this is the hosted alternative (see [MT5 Python on Mac without Windows](https://fivesocket.com/metatrader5-python-mac)). MetaQuotes only ships Windows wheels for the official package. FiveSocket runs the MT5 terminal on our side and exposes your broker account through a standard REST API and remote MCP server (including [Connect MT5 to Claude](https://fivesocket.com/connect-mt5-to-claude)).
 
 This package uses Python's standard library only. Nothing to compile, no C extensions, no dependencies.
 

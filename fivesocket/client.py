@@ -50,7 +50,7 @@ class FiveSocket:
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Accept": "application/json",
-            "User-Agent": "fivesocket-python/0.1.0",
+            "User-Agent": "fivesocket-python/0.1.1",
         }
         data: bytes | None = None
         if body is not None:
