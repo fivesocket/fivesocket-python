@@ -33,6 +33,9 @@ class FiveSocket:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
 
+    def _open(self, request):
+        return urllib.request.urlopen(request, timeout=self.timeout)
+
     def _request(
         self,
         method: str,
@@ -50,7 +53,7 @@ class FiveSocket:
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Accept": "application/json",
-            "User-Agent": "fivesocket-python/0.1.1",
+            "User-Agent": "fivesocket-python/0.2.0",
         }
         data: bytes | None = None
         if body is not None:
@@ -61,7 +64,7 @@ class FiveSocket:
 
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with self._open(req) as resp:
                 raw = resp.read().decode("utf-8")
                 return json.loads(raw) if raw else None
         except urllib.error.HTTPError as err:

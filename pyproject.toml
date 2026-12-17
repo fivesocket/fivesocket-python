@@ -1,24 +1,29 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "fivesocket"
-version = "0.1.1"
-description = "Zero-dependency Python client for MetaTrader 5 over FiveSocket's hosted REST API. Works on macOS, Linux, Docker, and Windows."
+version = "0.2.0"
+description = "Read MetaTrader 5 accounts from Python on Linux and macOS through the FiveSocket REST API."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "FiveSocket", email = "hello@fivesocket.com" }]
-keywords = ["mt5", "metatrader5", "mt5-api", "forex", "trading", "prop-firm", "backtesting"]
+keywords = ["metatrader5", "mt5", "metatrader5-python", "linux", "macos", "forex", "rest-api"]
 classifiers = [
-    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Topic :: Office/Business :: Financial :: Investment",
 ]
+
+[project.optional-dependencies]
+numpy = ["numpy>=1.23"]
 
 [project.urls]
 Homepage = "https://fivesocket.com/mt5-api-python"

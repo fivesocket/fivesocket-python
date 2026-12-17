@@ -1,105 +1,116 @@
-# fivesocket-python
-
-Call your MetaTrader 5 account from Python on macOS, Linux, Docker, or Windows over HTTPS using the [FiveSocket MT5 REST API](https://fivesocket.com/mt5-rest-api). No Windows PC, no VPS, no Wine setup, and no open MT5 terminal.
-
-If you have ever run `pip install MetaTrader5` on a Mac or a Linux container and hit `No matching distribution found for MetaTrader5`, this is the hosted alternative (see [MT5 Python on Mac without Windows](https://fivesocket.com/metatrader5-python-mac)). MetaQuotes only ships Windows wheels for the official package. FiveSocket runs the MT5 terminal on our side and exposes your broker account through a standard REST API and remote MCP server (including [Connect MT5 to Claude](https://fivesocket.com/connect-mt5-to-claude)).
-
-This package uses Python's standard library only. Nothing to compile, no C extensions, no dependencies.
-
-## What you can do with it
-
-- Read live balance, equity, margin, open positions, closed trades, and broker candles straight into pandas.
-- Check prop-firm drawdown headroom for FTMO, FundedNext, and The5ers before placing a trade.
-- Run bar-based strategy backtests on your own broker's candle history.
-- Submit, modify, and close orders with `Idempotency-Key` protection and automatic polling when an order returns `commit_unknown`. Every order sent through FiveSocket is checked against your per-symbol volume caps and prop-firm rules first.
-
-## Install
+# MetaTrader 5 Python on Linux and macOS
 
 ```bash
 pip install fivesocket
 ```
 
-Or copy `fivesocket/client.py` directly into your project. It is one file and needs Python 3.10+.
+With the official Windows package:
 
-## Quick start
+```python
+import MetaTrader5 as mt5
+```
 
-1. Create an account at [fivesocket.com](https://fivesocket.com) and link an MT5 demo or live account in the browser. You get 7 days of free usage with no card required after linking.
-2. Create an API key in the dashboard (`read` scope for data, `trading:execute` if you want to place orders).
-3. Export your key and account ID:
+With FiveSocket on Linux or macOS:
+
+```python
+import fivesocket.mt5 as mt5
+
+if not mt5.initialize():
+    raise RuntimeError(mt5.last_error())
+
+try:
+    account = mt5.account_info()
+    if account is None:
+        raise RuntimeError(mt5.last_error())
+    print(account.balance, account.currency)
+finally:
+    mt5.shutdown()
+```
+
+Your existing read code keeps its function names and field names. The terminal runs on FiveSocket's side, so there is no Windows PC, VPS or Wine to set up.
+
+## Get a key and read an account
+
+1. Open the [built-in demo](https://app.fivesocket.com/demo?flow=signUp), sign up and confirm your email. The demo has sample data and needs no MT5 login or card.
+2. Select **Issue read-only key** and copy the key. It is shown once.
+3. Install the package and run the code above:
 
 ```bash
+pip install 'fivesocket[numpy]'
 export FIVESOCKET_KEY="mt5_live_..."
-export FIVESOCKET_ACCOUNT_ID="acc_..."
 ```
 
-4. Read your balance, positions, and candles:
+With no linked account, `initialize()` selects the demo. For live data, [link your MT5 account](https://app.fivesocket.com/accounts/link) and set `FIVESOCKET_ACCOUNT_ID` to its ID.
 
-```python
-from fivesocket import FiveSocket
+FiveSocket makes this package. It is not affiliated with or endorsed by MetaQuotes.
 
-client = FiveSocket()
-account_id = "acc_..."
+## Account selection
 
-print(client.get_balance(account_id))
-print(client.list_positions(account_id))
+- `initialize(api_key=..., account_id=...)` accepts the same settings as the environment. With no ID or login, it selects the sole active account visible to the key, including the built-in demo when it is the only one available. It asks for an explicit ID when several are available. Discovery needs `accounts:read` and balance verification needs `data:read`. You can skip discovery with an explicit ID.
+- `initialize(login=123456, server="Broker-Demo")` and `login(123456, server="Broker-Demo")` select linked accounts. Login numbers in the account list can be masked. The module compares full numbers from live balance reads and reports ambiguous selections. `login` with a number searches visible accounts unless you also pass `account_id`.
+- Passwords, terminal paths and portable mode raise `UnsupportedFunctionError`. Link or update credentials separately, then select the linked account by ID or number. This library never submits a broker password or creates an account.
+- Timeouts use milliseconds. The module holds one selected account per Python process. `shutdown()` clears that selection locally. Ordinary HTTP and transport errors return `None`, or `False` from connection functions. `last_error()` returns an MT5-style code and a short local message. REST status and timeout mappings differ from terminal IPC errors. An empty successful query returns an empty tuple or array.
 
-candles = client.get_candles(account_id, symbol="EURUSD", timeframe="H1", count=100)
-print(candles["candles"][-1])
-```
+## Compatibility
 
-## Placing orders safely
+“Partial” means the module returns API data in the MT5 shape with the limits below.
 
-FiveSocket requires an `Idempotency-Key` header on order writes and uses decimal strings for `volume` and prices so floating-point rounding never slips into a live lot size.
+| Status | Functions | Behavior |
+| --- | --- | --- |
+| Supported | `shutdown`, `last_error` | Local selection and error state. |
+| Partial | `initialize`, `login` | Select and verify linked accounts over HTTPS. |
+| Partial | `account_info` | Balance and account metadata. A key with `trading:execute` can also read the broker's account trade/margin modes, permissions, FIFO flag and order limit. |
+| Partial | `symbol_info`, `symbols_get` | Supply exact names. For example, `symbols_get(group="EURUSD,XAUUSD")`. A key with `trading:execute` also gets available quote and execution specifications. |
+| Partial | `symbol_info_tick` | Latest bid, ask and their timestamp via the execution-symbol read. Requires `trading:execute`. Last trade price, volume and tick flags are unavailable. |
+| Supported | `positions_total`, `orders_total` | Counts live positions and working orders. Working-order reads require `trading:execute`. |
+| Partial | `positions_get`, `orders_get` | Filter by `symbol=`, `group=` or `ticket=`. Working-order reads require `trading:execute`. |
+| Partial | `history_deals_get`, `history_deals_total`, `history_orders_get`, `history_orders_total` | Read a date range with optional `group=` on get calls. Totals count the rows returned by the REST observations. Get calls also accept order `ticket=`, or `position=` with a date range. |
+| Partial | `copy_rates_from`, `copy_rates_from_pos`, `copy_rates_range` | Completed bars, with NumPy. Only M1, M5, M15, H1, H4 and D1 are available. |
+| Unsupported | `symbols_total`, `symbols_get()` or wildcard/exclusion symbol groups, `symbol_select` | The API takes exact names and has no catalog enumeration or Market Watch controls. |
+| Unsupported | `terminal_info`, `version` | The API provides no terminal configuration, local paths or terminal version tuple. |
+| Unsupported | `copy_ticks_from`, `copy_ticks_range`, `market_book_add`, `market_book_get`, `market_book_release` | The API has no tick history or market depth. |
+| Unsupported | `order_calc_margin`, `order_calc_profit` | The API does not expose MT5's broker calculators. |
+| Unsupported | `order_send`, `order_check` | Trading through this module is unavailable in 0.2.0. |
+| Unsupported | `history_deals_get(position=...)`, `history_orders_get(position=...)` without dates | No position-only lookup. Supply the date range that covers the position. |
 
-```python
-from fivesocket import FiveSocket
+Position, working-order and history group filters support comma-separated `*` masks and `!` exclusions in order. Filtering happens locally. For position and working-order reads, `symbol` takes precedence over `ticket`. History `ticket=` refers to an order ticket for both orders and deals. A ticket read without dates uses the broker order-status endpoint and needs `trading:execute`. Such reads can time out while evidence is incomplete. `position=` matches the MT5 position identifier carried in historical deals or orders. Date-window history follows API pagination and splits requests into windows of at most 90 days. It uses the API's default live observation mode, whose rows may be unsettled.
 
-client = FiveSocket()
-result = client.submit_order(
-    "acc_...",
-    symbol="EURUSD",
-    side="buy",
-    volume="0.01",
-    order_type="market",
-)
-print(result)
-```
+### Missing fields
 
-If the broker link drops mid-flight, FiveSocket returns HTTP 202 with `outcome: "commit_unknown"` and a `commandId`. Never fire a second market order when that happens. `submit_order` polls `GET /v1/accounts/{accountId}/execution/commands/{commandId}` for you until the broker confirms the final state.
+Records are namedtuples with MT5 field names and `_asdict()`. Unavailable fields are `None`. This includes the following groups:
 
-Remember to test on a demo account first and configure your symbol allowlist and max volume caps before enabling `trading:execute`.
+- **AccountInfo** omits stop-out mode and levels, account currency digits, aggregate margin levels and requirements, assets, liabilities and blocked commissions. The execution capability fields require the `trading:execute` scope.
+- **SymbolInfo** includes contract size, digits, point, tick size/value, currencies and description where supplied. The execution-symbol read can add bid/ask, quote time, spread, volume constraints, trade/fill/order modes, swap and margin facts, calculation mode and loss tick value. Other settings, Market Watch flags, session statistics, last trade prices and similar fields are unavailable.
+- **TradePosition** omits update timestamps, reason and external ID. **TradeOrder** omits expiration, filling and timing modes, close-by identifier, current price and external ID. **TradeDeal** omits external ID. Other optional values, such as comments or stop prices, can also be absent.
 
-## Checking prop-firm limits
+### Time and candles
 
-```python
-status = client.get_prop_status("acc_...")
-print(status)
-```
+- **Positions, working orders and history** preserve the timestamps the REST API supplies. When `serverClockOffsetSeconds` is available the API returns corrected UTC. When the offset is null it returns raw broker wall time as epoch seconds. History date bounds are sent as UTC ISO timestamps and the API applies its clock rules. The module does not apply the current offset to historical rows, because a historic offset can differ across DST changes and these responses have no per-row offset. This can differ from a local MT5 terminal's broker-clock timestamps. The namedtuples do not add a clock-basis field.
+- **Latest quote** adds the reported session offset back to the API timestamp to recover the broker-clock epoch. A null offset means the API timestamp is already on that basis.
+- **Candles** use the broker-clock epoch for both date arguments and their `time` column. Each REST candle includes its own historically applied offset. The module adds that offset back, querying a wider UTC range and filtering on the original broker-clock bounds. Broker history coverage and clock detection still apply. The expanded UTC query can hit the terminal's history limit even when part of the requested range is available. Use a timezone-aware `datetime`; its POSIX timestamp is used as the numeric argument, so encode broker wall time with `timezone.utc` when constructing a broker-clock bound. Naive datetimes use the host's local zone.
+- `copy_rates_from` returns the most recent completed bars at or before the supplied time. It can return fewer at the available history boundary. `copy_rates_range` includes both supplied open-time bounds. `copy_rates_from_pos` keeps MT5 indexing: index 1 is the latest completed bar. A request including index 0 has that row omitted, so a request for index 0 alone returns an empty array. Index reads can reach the most recent 1,000 completed bars.
+- Install with `pip install 'fivesocket[numpy]'` for the MT5 structured array fields `time`, `open`, `high`, `low`, `close`, `tick_volume`, `spread` and `real_volume`. Candle calls raise a clear exception if NumPy is missing. Other reads use the standard library only.
 
-If you want to check daily loss and max drawdown math before connecting an account, we also publish free browser calculators at [fivesocket.com/tools](https://fivesocket.com/tools).
+## Order safety
 
-## When you should not use this
+`fivesocket.mt5.order_send` and `order_check` always raise before sending a request. The `TRADE_*` and `ORDER_*` constants remain available for imports. The separate `FiveSocket` REST client still offers `submit_order`, `close_position` and `get_command`. Its writes require separately authorized execution. Preserve the idempotency key and command ID and check the existing command if its outcome is unknown. After a timeout, reconcile the original command before deciding whether to place another order.
 
-If you need sub-millisecond co-located HFT or you want to run compiled `.ex5` Expert Advisors directly on an MT5 chart, rent a Windows VPS near your broker. FiveSocket is built for Python bots, n8n/TradingView relays, backtests, and AI assistants where maintaining a Windows box is the wrong job.
-
-## Examples and tests
-
-Run the unit tests locally:
-
-```bash
-python3 -m unittest discover -s tests
-```
-
-See [`examples/`](examples) for ready-to-run scripts covering account reads, pandas DataFrames, and market orders.
+The `from fivesocket import FiveSocket` client API is unchanged. See [examples](examples/) and the [FiveSocket REST API documentation](https://docs.fivesocket.com) for direct REST usage.
 
 ## Links
 
-- Python guide: [fivesocket.com/mt5-api-python](https://fivesocket.com/mt5-api-python)
-- MT5 on Mac guide: [fivesocket.com/metatrader5-python-mac](https://fivesocket.com/metatrader5-python-mac)
-- Full REST API reference: [docs.fivesocket.com](https://docs.fivesocket.com)
-- Hosted MT5 MCP server (Claude, ChatGPT, Cursor): [fivesocket/mt5-mcp-server](https://github.com/fivesocket/mt5-mcp-server)
-- TradingView webhook relay: [fivesocket/tradingview-mt5-webhook](https://github.com/fivesocket/tradingview-mt5-webhook)
+- [MT5 REST API overview](https://fivesocket.com/mt5-rest-api)
+- [MT5 Python guide](https://fivesocket.com/mt5-api-python)
+- [MT5 Python on a Mac](https://fivesocket.com/metatrader5-python-mac)
+- [API documentation](https://docs.fivesocket.com)
 
-## License
+## Tests
 
-MIT. See [LICENSE](LICENSE).
+```bash
+python -m unittest discover -s tests
+PYTHONPATH=. python tests/live_read_check.py --symbol EURUSD
+```
+
+Unit tests use a local fake HTTP server. The second command explicitly runs the live read check with the configured environment key and account. It prints shapes and error codes. Install the NumPy extra to exercise candle reads.
+
+MIT license. See [LICENSE](LICENSE).
