@@ -43,6 +43,8 @@ class FiveSocket:
         params: dict[str, Any] | None = None,
         body: dict[str, Any] | None = None,
         idempotency_key: str | None = None,
+        *,
+        with_status: bool = False,
     ) -> Any:
         url = f"{self.base_url}{path}"
         if params:
@@ -53,7 +55,7 @@ class FiveSocket:
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Accept": "application/json",
-            "User-Agent": "fivesocket-python/0.2.0",
+            "User-Agent": "fivesocket-python/0.2.1",
         }
         data: bytes | None = None
         if body is not None:
@@ -66,7 +68,10 @@ class FiveSocket:
         try:
             with self._open(req) as resp:
                 raw = resp.read().decode("utf-8")
-                return json.loads(raw) if raw else None
+                parsed = json.loads(raw) if raw else None
+                if with_status:
+                    return resp.status, parsed, resp.headers.get("Retry-After")
+                return parsed
         except urllib.error.HTTPError as err:
             raw = err.read().decode("utf-8", errors="replace")
             parsed: Any = None
@@ -80,6 +85,8 @@ class FiveSocket:
                     message = err_obj.get("message") or message
             except ValueError:
                 pass
+            if with_status:
+                return err.code, parsed, err.headers.get("Retry-After")
             raise FiveSocketError(err.code, code, str(message), parsed) from None
 
     def list_accounts(self) -> Any:

@@ -70,7 +70,8 @@ FiveSocket makes this package. It is not affiliated with or endorsed by MetaQuot
 | Unsupported | `terminal_info`, `version` | The API provides no terminal configuration, local paths or terminal version tuple. |
 | Unsupported | `copy_ticks_from`, `copy_ticks_range`, `market_book_add`, `market_book_get`, `market_book_release` | The API has no tick history or market depth. |
 | Unsupported | `order_calc_margin`, `order_calc_profit` | The API does not expose MT5's broker calculators. |
-| Unsupported | `order_send`, `order_check` | Trading through this module is unavailable in 0.2.0. |
+| Partial | `order_send` | Market buys and sells, ticket-based closes, limit/stop/stop-limit orders, position protection changes, pending-order modifications and pending-order cancellation. Requires `trading:execute` and enabled execution on the linked account. |
+| Unsupported | `order_check` | The API has no standalone broker pre-check. |
 | Unsupported | `history_deals_get(position=...)`, `history_orders_get(position=...)` without dates | No position-only lookup. Supply the date range that covers the position. |
 
 Position, working-order and history group filters support comma-separated `*` masks and `!` exclusions in order. Filtering happens locally. For position and working-order reads, `symbol` takes precedence over `ticket`. History `ticket=` refers to an order ticket for both orders and deals. A ticket read without dates uses the broker order-status endpoint and needs `trading:execute`. Such reads can time out while evidence is incomplete. `position=` matches the MT5 position identifier carried in historical deals or orders. Date-window history follows API pagination and splits requests into windows of at most 90 days. It uses the API's default live observation mode, whose rows may be unsettled.
@@ -93,7 +94,24 @@ Records are namedtuples with MT5 field names and `_asdict()`. Unavailable fields
 
 ## Order safety
 
-`fivesocket.mt5.order_send` and `order_check` always raise before sending a request. The `TRADE_*` and `ORDER_*` constants remain available for imports. The separate `FiveSocket` REST client still offers `submit_order`, `close_position` and `get_command`. Its writes require separately authorized execution. Preserve the idempotency key and command ID and check the existing command if its outcome is unknown. After a timeout, reconcile the original command before deciding whether to place another order.
+Test on a linked **broker demo account** before enabling a strategy on a live account. FiveSocket's built-in `demo` is read-only. Link the broker demo with its trading password, enable execution for the required symbols and obtain a key with `trading:execute` and the read scopes needed for account selection.
+
+`order_send(request)` returns an MT5-shaped `OrderSendResult`, with the original MT5 fields echoed in `result.request`. Local validation and API or broker refusals return failure retcodes, put the reason in `result.comment` and set `last_error()`. FiveSocket provides a separate `result.command_id` for REST reconciliation. The terminal-local numeric `result.request_id` is always zero.
+
+Each mutation uses a fresh `Idempotency-Key`. On an uncertain response with a command ID the module polls the original command, up to four reads, and honors the server's retry delay within a 15-second polling wait budget. It never submits the mutation again. If the result remains uncertain, `result.retcode == mt5.TRADE_RETCODE_COMMIT_UNKNOWN` (20001). Keep `result.command_id` and `result.idempotency_key` for reconciliation. Use `FiveSocket.get_command(account_id, result.command_id)` to check later when an ID is available. If the connection drops before FiveSocket returns its server-generated ID, the key is still available but the API has no lookup by key. Inspect orders, positions, history or the account's trade command log before making another trade decision. Set `initialize(timeout=210000)` if you want to allow the gateway's full synchronous response window.
+
+### Request fields
+
+- Market entry accepts `symbol`, buy/sell `type`, `volume`, `sl`, `tp`, `magic`, `deviation` and `type_filling`. Market timing is GTC. A nonzero market `price` is rejected because the REST API cannot honor a caller-supplied quote.
+- A market deal with a `position` ticket closes the requested `volume`. If supplied, `type` must be opposite the position side and `symbol` must match the ticket. The module checks those fields against an open-position read before submission. The route chooses the close side from the ticket and accepts `deviation` and `type_filling`.
+- Pending submissions use `price` and, for stop-limit orders, `stoplimit` along with the entry fields above. `type_time` supports GTC, DAY, SPECIFIED and SPECIFIED_DAY. Use UTC epoch seconds or a timezone-aware `datetime` for `expiration` with either specified mode.
+- Position protection changes use `position`, optional matching `symbol`, and `sl` and/or `tp`. Pending modifications use `order` and one or more of `price`, `stoplimit`, `sl`, `tp` or `type_time` with matching `expiration` when required. Omitted patch fields keep their existing values. A zero stop or take profit clears it when patching. Cancellation uses `order`.
+- Custom order comments, close-by (`TRADE_ACTION_CLOSE_BY` and `position_by`), and a nonzero `magic` on a close or edit are unsupported. For submit and close, FiveSocket uses a generated client order ID as the broker comment. Other unsupported fields with non-default values fail locally. Use strings or `Decimal` for values that require exact decimal precision. Floats are serialized using their shortest decimal representation.
+
+### HTTP transport
+
+Pass `initialize(transport=callable, account_id=...)` to supply a transport for reads, writes and reconciliation. The callable receives `(method: str, path: str, body: dict | None, idempotency_key: str | None)` and returns `(status: int, parsed_json)`, including for HTTP errors. The path is relative to the API origin and includes any query string. The callable handles authentication and timeouts and should issue each requested mutation once. It may add `retryAfterSeconds` to a parsed command response to pass through a retry delay. With no hook, the module uses its built-in HTTPS client. The transport stays active through `login()` until `shutdown()` or another `initialize()`.
+
 
 The `from fivesocket import FiveSocket` client API is unchanged. See [examples](examples/) and the [FiveSocket REST API documentation](https://docs.fivesocket.com) for direct REST usage.
 
