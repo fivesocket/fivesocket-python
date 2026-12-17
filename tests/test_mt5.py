@@ -72,7 +72,7 @@ def linked(account, login="••3456", server="Example-Demo", status="active"):
 
 
 @contextmanager
-def http_server(respond):
+def http_server(respond, *, capture_body=False):
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -82,7 +82,12 @@ def http_server(respond):
         def handle_request(self):
             path = urlsplit(self.path)
             requests.append((self.command, path.path, parse_qs(path.query), self.headers.get("Authorization")))
-            status, body = respond(path.path, parse_qs(path.query))
+            if capture_body:
+                length = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(length)) if length else None
+                status, body = respond(self.command, path.path, body, self.headers.get("Idempotency-Key"))
+            else:
+                status, body = respond(path.path, parse_qs(path.query))
             self.send_response(status)
             if status == 302:
                 self.send_header("Location", "/redirect-target")
@@ -354,13 +359,9 @@ class MT5Tests(unittest.TestCase):
         self.assertIsNone(mt5.positions_get())
         self.assertEqual(mt5.last_error()[0], mt5.RES_E_INTERNAL_FAIL_TIMEOUT)
 
-    def test_every_trade_action_and_unsupported_read_make_no_request(self):
+    def test_unsupported_calls_make_no_request(self):
         self.initialize()
         self.requests.clear()
-        for action in (mt5.TRADE_ACTION_DEAL, mt5.TRADE_ACTION_PENDING, mt5.TRADE_ACTION_SLTP,
-                       mt5.TRADE_ACTION_MODIFY, mt5.TRADE_ACTION_REMOVE, mt5.TRADE_ACTION_CLOSE_BY):
-            with self.assertRaisesRegex(mt5.UnsupportedFunctionError, "order_send.*FiveSocket.submit_order"):
-                mt5.order_send({"action": action, "symbol": "EURUSD", "position": 31})
         for function, args, kwargs in (
             (mt5.order_check, ({},), {}),
             (mt5.order_calc_margin, (0, "EURUSD", 1, 1), {}),

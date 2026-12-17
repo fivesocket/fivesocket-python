@@ -1,4 +1,4 @@
-"""Read linked MetaTrader 5 accounts over HTTPS using familiar Python call shapes."""
+"""Use linked MetaTrader 5 accounts over HTTPS using familiar Python call shapes."""
 
 from __future__ import annotations
 
@@ -9,13 +9,15 @@ import time
 from collections import namedtuple
 from contextvars import ContextVar
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from functools import wraps
 from http.client import HTTPException
 from numbers import Real
 from operator import index
 from urllib.error import URLError
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener
+from uuid import uuid4
 
 from . import __version__
 from ._mt5_constants import *
@@ -35,15 +37,29 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
-class _ReadClient(FiveSocket):
+class _MT5Client(FiveSocket):
+    def __init__(self, api_key, base_url, timeout, transport):
+        self.transport = transport
+        if transport is None:
+            super().__init__(api_key, base_url, timeout)
+        else:
+            self.api_key = api_key
+            self.base_url = base_url.rstrip("/")
+            self.timeout = timeout
+
     def _open(self, request):
-        if request.get_method() != "GET":
-            raise RuntimeError("The MT5 compatibility module only supports reads.")
         return _opener.open(request, timeout=self.timeout)
+
+    def exchange(self, method, path, body=None, idempotency_key=None):
+        if self.transport is not None:
+            status, payload = self.transport(method, path, body, idempotency_key)
+            retry_after = _object(payload).get("retryAfterSeconds")
+            return status, payload, retry_after
+        return self._request(method, path, body=body, idempotency_key=idempotency_key, with_status=True)
 
 
 _opener = build_opener(_NoRedirect())
-_connection: tuple[_ReadClient, str] | None = None
+_connection: tuple[_MT5Client, str] | None = None
 _error = ContextVar("mt5_last_error", default=(RES_S_OK, "Success"))
 __author__ = "FiveSocket"
 
@@ -65,6 +81,8 @@ _http_errors = {
     "invalid_request": RES_E_INVALID_PARAMS,
     "invalid_api_key": RES_E_AUTH_FAILED,
     "insufficient_scope": RES_E_AUTH_FAILED,
+    "execution_disabled": RES_E_AUTO_TRADING_DISABLED,
+    "read_only_credentials": RES_E_AUTO_TRADING_DISABLED,
     "request_timeout": RES_E_INTERNAL_FAIL_TIMEOUT,
     "insufficient_history": RES_E_NOT_FOUND,
     "account_warming": RES_E_INTERNAL_FAIL_CONNECT,
@@ -117,13 +135,22 @@ def _require_connection():
     return _connection
 
 
+def _object(value):
+    return value if isinstance(value, dict) else {}
+
+
 def _get(client, account, endpoint, params=None):
     path = "/v1/accounts"
     if account is not None:
         path += f"/{quote(account, safe='')}/{endpoint}"
-    response = client._request("GET", path, params=params)
-    if isinstance(response, dict) and isinstance(response.get("error"), dict):
-        raise FiveSocketError(202, response["error"].get("code"), "", response)
+    if params:
+        query = urlencode({key: value for key, value in params.items() if value is not None})
+        if query:
+            path += f"?{query}"
+    status, response, _ = client.exchange("GET", path)
+    error = _object(_object(response).get("error"))
+    if not 200 <= status < 300 or error:
+        raise FiveSocketError(status, error.get("code"), error.get("message", ""), response)
     return response
 
 
@@ -138,14 +165,16 @@ def _timeout_seconds(timeout):
     return seconds
 
 
-def _new_client(api_key, base_url, timeout):
-    if not api_key and not os.getenv("FIVESOCKET_KEY"):
+def _new_client(api_key, base_url, timeout, transport=None):
+    if transport is not None and not callable(transport):
+        _invalid("transport must be callable.")
+    if transport is None and not api_key and not os.getenv("FIVESOCKET_KEY"):
         _invalid("Pass api_key or set FIVESOCKET_KEY.")
     url = urlsplit(base_url)
     local_http = url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1", "::1")
     if (url.scheme != "https" and not local_http) or not url.hostname or url.username is not None or url.query or url.fragment:
         _invalid("base_url must use HTTPS or loopback HTTP, without credentials, query, or fragment.")
-    return _ReadClient(api_key, base_url, _timeout_seconds(timeout))
+    return _MT5Client(api_key, base_url, _timeout_seconds(timeout), transport)
 
 
 def _identifier(value):
@@ -205,15 +234,15 @@ def _select_account(client, account_id, number, server):
 
 @_api_call(False)
 def initialize(path=None, login=None, password=None, server=None, timeout=60000, portable=False,
-               *, api_key=None, account_id=None, base_url="https://api.fivesocket.com"):
-    """Select and verify a linked FiveSocket account."""
+               *, api_key=None, account_id=None, base_url="https://api.fivesocket.com", transport=None):
+    """Select an account. An optional transport(method, path, body, key) returns (status, JSON)."""
     global _connection
     _connection = None
     if path is not None or portable:
         _unsupported("initialize", "local terminal paths and portable mode are unavailable over HTTPS.")
     if password is not None:
         _unsupported("initialize", "password login cannot link accounts here. Link the account separately, then call initialize without a password.")
-    client = _new_client(api_key, base_url, timeout)
+    client = _new_client(api_key, base_url, timeout, transport)
     account = _select_account(client, account_id or os.getenv("FIVESOCKET_ACCOUNT_ID"), login, server)
     _connection = client, account
     return True
@@ -235,6 +264,7 @@ def login(login=None, password=None, server=None, timeout=None, *, api_key=None,
             api_key or previous.api_key,
             previous.base_url,
             previous.timeout * 1000 if timeout is None else timeout,
+            previous.transport,
         )
     selected_id = account_id
     if selected_id is None and login is None:
@@ -775,17 +805,380 @@ def order_calc_profit(action, symbol, volume, price_open, price_close):
     _unsupported("order_calc_profit", "the API does not expose the broker's profit calculator.")
 
 
-def _trading_unavailable(function):
-    _unsupported(
-        function,
-        "trading through this module is not available yet. The separate REST client offers "
-        "FiveSocket.submit_order, FiveSocket.close_position, and FiveSocket.get_command.",
+TradeRequest = namedtuple("TradeRequest", """
+    action magic order symbol volume price stoplimit sl tp deviation type type_filling type_time
+    expiration comment position position_by
+""", defaults=(0, 0, 0, "", 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0, 0, 0, 0, "", 0, 0))
+
+
+class OrderSendResult(namedtuple("OrderSendResult", """
+    retcode deal order volume price bid ask comment request_id retcode_external request
+""")):
+    """MT5 result fields with command_id and idempotency_key reconciliation metadata."""
+
+    command_id = None
+    idempotency_key = None
+
+
+class _TradeFailure(Exception):
+    pass
+
+
+_trade_types = {
+    ORDER_TYPE_BUY: ("buy", "market"),
+    ORDER_TYPE_SELL: ("sell", "market"),
+    ORDER_TYPE_BUY_LIMIT: ("buy", "limit"),
+    ORDER_TYPE_SELL_LIMIT: ("sell", "limit"),
+    ORDER_TYPE_BUY_STOP: ("buy", "stop"),
+    ORDER_TYPE_SELL_STOP: ("sell", "stop"),
+    ORDER_TYPE_BUY_STOP_LIMIT: ("buy", "stop_limit"),
+    ORDER_TYPE_SELL_STOP_LIMIT: ("sell", "stop_limit"),
+}
+_trade_fill = {
+    ORDER_FILLING_FOK: "fok",
+    ORDER_FILLING_IOC: "ioc",
+    ORDER_FILLING_RETURN: "return",
+    ORDER_FILLING_BOC: "boc",
+}
+_trade_timing = {
+    ORDER_TIME_GTC: "gtc",
+    ORDER_TIME_DAY: "day",
+    ORDER_TIME_SPECIFIED: "specified",
+    ORDER_TIME_SPECIFIED_DAY: "specified_day",
+}
+_trade_success = {
+    TRADE_RETCODE_PLACED, TRADE_RETCODE_DONE, TRADE_RETCODE_DONE_PARTIAL, TRADE_RETCODE_NO_CHANGES,
+}
+_trade_network_errors = (OSError, URLError, HTTPException, ValueError, TypeError)
+
+
+def _trade_integer(value, field, maximum):
+    try:
+        if not isinstance(value, bool):
+            number = index(value)
+            if 0 <= number <= maximum:
+                return number
+    except TypeError:
+        pass
+    raise _TradeFailure(TRADE_RETCODE_INVALID, f"{field} must be an integer from 0 to {maximum}.")
+
+
+def _trade_decimal(value, field, retcode, *, allow_zero=False):
+    try:
+        number = Decimal(str(value))
+        wire_number = float(number)
+        if number.is_finite() and math.isfinite(wire_number):
+            if wire_number > 0:
+                return format(number, "f")
+            if allow_zero and number == 0:
+                return "0"
+    except (InvalidOperation, ValueError, OverflowError):
+        pass
+    qualifier = "nonnegative" if allow_zero else "positive"
+    raise _TradeFailure(retcode, f"{field} must be a finite {qualifier} decimal.")
+
+
+def _trade_fields(request, allowed):
+    for field in request.keys() - allowed - {"action"}:
+        if field in TradeRequest._fields and request[field] == getattr(TradeRequest(), field):
+            continue
+        raise _TradeFailure(TRADE_RETCODE_INVALID, f"{field} is unsupported for this action.")
+
+
+def _trade_timing_fields(request, body):
+    if "type_time" in request:
+        timing = _trade_integer(request["type_time"], "type_time", max(_trade_timing))
+        body["timeInForce"] = _trade_timing[timing]
+    specified = body.get("timeInForce") in ("specified", "specified_day")
+    expiration = request.get("expiration", 0)
+    if specified:
+        try:
+            if isinstance(expiration, datetime):
+                if expiration.utcoffset() is None:
+                    raise ValueError
+                expires_at = expiration.astimezone(timezone.utc)
+            else:
+                seconds = _trade_integer(expiration, "expiration", 253402300799)
+                if not seconds:
+                    raise ValueError
+                expires_at = datetime.fromtimestamp(seconds, timezone.utc)
+        except (OverflowError, OSError, ValueError, _TradeFailure):
+            raise _TradeFailure(TRADE_RETCODE_INVALID_EXPIRATION, "Provide expiration as UTC epoch seconds or an aware datetime.") from None
+        body["expiresAt"] = expires_at.isoformat().replace("+00:00", "Z")
+    elif expiration != 0:
+        raise _TradeFailure(TRADE_RETCODE_INVALID_EXPIRATION, "expiration requires a specified type_time.")
+
+
+def _trade_protection(request, body, *, patch=False):
+    for field, argument in (("sl", "stopLoss"), ("tp", "takeProfit")):
+        if field not in request:
+            continue
+        price = _trade_decimal(request[field], field, TRADE_RETCODE_INVALID_STOPS, allow_zero=True)
+        if price != "0":
+            body[argument] = price
+        elif patch:
+            body[argument] = None
+
+
+def _trade_fill_fields(request, body, order_type):
+    if "type_filling" in request:
+        fill = _trade_integer(request["type_filling"], "type_filling", max(_trade_fill))
+        if fill == ORDER_FILLING_BOC and order_type not in ("limit", "stop_limit"):
+            raise _TradeFailure(TRADE_RETCODE_INVALID_FILL, "BOC requires a limit or stop-limit order.")
+        body["fillPolicy"] = _trade_fill[fill]
+    if "deviation" in request:
+        body["deviationPoints"] = _trade_integer(request["deviation"], "deviation", 10_000)
+
+
+def _trade_symbol(request):
+    symbol = request.get("symbol")
+    if not isinstance(symbol, str) or not symbol or symbol != symbol.strip() or len(symbol) > 64:
+        raise _TradeFailure(TRADE_RETCODE_INVALID, "Provide one exact symbol name of up to 64 characters.")
+    return symbol
+
+
+def _verify_trade_position(client, account, ticket, request, side=None):
+    symbol = _trade_symbol(request) if request.get("symbol", "") != "" else None
+    if symbol is None and side is None:
+        return
+    positions = _get(client, account, "positions")["positions"]
+    position = next((row for row in positions if row["id"] == str(ticket)), None)
+    if position is None:
+        raise _TradeFailure(TRADE_RETCODE_POSITION_CLOSED, "The position ticket is no longer open.")
+    if symbol is not None and position["symbol"] != symbol:
+        raise _TradeFailure(TRADE_RETCODE_INVALID, "symbol does not match the position ticket.")
+    if side is not None and position["side"] != {"buy": "sell", "sell": "buy"}[side]:
+        raise _TradeFailure(TRADE_RETCODE_INVALID_ORDER, "The close type must be opposite the position side.")
+
+
+def _trade_submission(client, account, request, client_order_id, pending):
+    allowed = {"type", "symbol", "volume", "deviation", "type_filling"}
+    closing = not pending and request.get("position", 0) != 0
+    if not pending and request.get("price", 0) != 0:
+        raise _TradeFailure(TRADE_RETCODE_INVALID_PRICE, "The API cannot honor a caller-supplied market price.")
+    if closing:
+        _trade_fields(request, allowed | {"position"})
+        ticket = _identifier(request["position"])
+        body = {"clientOrderId": client_order_id}
+        body["volume"] = _trade_decimal(request.get("volume"), "volume", TRADE_RETCODE_INVALID_VOLUME)
+        _trade_fill_fields(request, body, "market")
+        side = None
+        if "type" in request:
+            order_type = _trade_integer(request["type"], "type", ORDER_TYPE_SELL)
+            side = _trade_types[order_type][0]
+        _verify_trade_position(client, account, ticket, request, side)
+        return "POST", f"positions/{ticket}/close", body
+
+    allowed |= {"sl", "tp", "magic", "type_time", "expiration"}
+    if pending:
+        allowed |= {"price", "stoplimit"}
+    _trade_fields(request, allowed)
+    order_type = _trade_integer(request.get("type"), "type", max(_trade_types))
+    side, kind = _trade_types[order_type]
+    if pending == (kind == "market"):
+        raise _TradeFailure(TRADE_RETCODE_INVALID_ORDER, "The order type does not match the trade action.")
+    body = {
+        "clientOrderId": client_order_id, "symbol": _trade_symbol(request), "side": side, "type": kind,
+        "volume": _trade_decimal(request.get("volume"), "volume", TRADE_RETCODE_INVALID_VOLUME),
+    }
+    if "magic" in request:
+        body["magic"] = str(_trade_integer(request["magic"], "magic", 2**64 - 1))
+    _trade_fill_fields(request, body, kind)
+    _trade_protection(request, body)
+    _trade_timing_fields(request, body)
+    if pending:
+        body["price"] = _trade_decimal(request.get("price"), "price", TRADE_RETCODE_INVALID_PRICE)
+        if kind == "stop_limit":
+            body["stopLimitPrice"] = _trade_decimal(request.get("stoplimit"), "stoplimit", TRADE_RETCODE_INVALID_PRICE)
+        elif request.get("stoplimit", 0) != 0:
+            raise _TradeFailure(TRADE_RETCODE_INVALID_PRICE, "stoplimit requires a stop-limit order.")
+    elif body.get("timeInForce", "gtc") != "gtc":
+        raise _TradeFailure(TRADE_RETCODE_INVALID_EXPIRATION, "Market orders require GTC timing.")
+    return "POST", "orders", body
+
+
+def _trade_mutation(client, account, request, client_order_id):
+    action = _trade_integer(request.get("action"), "action", 2**31 - 1)
+    if action in (TRADE_ACTION_DEAL, TRADE_ACTION_PENDING):
+        return _trade_submission(client, account, request, client_order_id, action == TRADE_ACTION_PENDING)
+    body = {}
+    if action == TRADE_ACTION_SLTP:
+        _trade_fields(request, {"position", "symbol", "sl", "tp"})
+        ticket = _identifier(request.get("position"))
+        _trade_protection(request, body, patch=True)
+        if body:
+            _verify_trade_position(client, account, ticket, request)
+            return "PATCH", f"positions/{ticket}", body
+    elif action == TRADE_ACTION_MODIFY:
+        _trade_fields(request, {"order", "price", "stoplimit", "sl", "tp", "type_time", "expiration"})
+        ticket = _identifier(request.get("order"))
+        _trade_protection(request, body, patch=True)
+        _trade_timing_fields(request, body)
+        for field, argument in (("price", "price"), ("stoplimit", "stopLimitPrice")):
+            if field in request:
+                body[argument] = _trade_decimal(request[field], field, TRADE_RETCODE_INVALID_PRICE)
+        if body:
+            return "PATCH", f"orders/{ticket}", body
+    elif action == TRADE_ACTION_REMOVE:
+        _trade_fields(request, {"order"})
+        return "DELETE", f"orders/{_identifier(request.get('order'))}", None
+    else:
+        raise _TradeFailure(TRADE_RETCODE_INVALID_ORDER, f"Trade action {action} is unsupported.")
+    raise _TradeFailure(TRADE_RETCODE_INVALID, "Provide at least one change.")
+
+
+def _trade_refusal(code, message):
+    if code == "execution_policy_violation":
+        if message.lower().startswith("close volume exceeds"):
+            return TRADE_RETCODE_INVALID_CLOSE_VOLUME
+        if message.lower().startswith("volume exceeds"):
+            return TRADE_RETCODE_LIMIT_VOLUME
+        return TRADE_RETCODE_TRADE_DISABLED
+    return {
+        "invalid_request": TRADE_RETCODE_INVALID,
+        "invalid_api_key": TRADE_RETCODE_TRADE_DISABLED,
+        "insufficient_scope": TRADE_RETCODE_TRADE_DISABLED,
+        "execution_disabled": TRADE_RETCODE_TRADE_DISABLED,
+        "read_only_credentials": TRADE_RETCODE_TRADE_DISABLED,
+        "account_disabled": TRADE_RETCODE_TRADE_DISABLED,
+        "prop_rule_would_breach": TRADE_RETCODE_REJECT,
+        "order_not_found": TRADE_RETCODE_INVALID_ORDER,
+        "position_not_found": TRADE_RETCODE_POSITION_CLOSED,
+        "rate_limit_exceeded": TRADE_RETCODE_TOO_MANY_REQUESTS,
+    }.get(code, TRADE_RETCODE_REJECT)
+
+
+def _trade_result_number(command, name, convert):
+    try:
+        return convert(command.get(name) or 0)
+    except (ValueError, TypeError, OverflowError):
+        return convert(0)
+
+
+def _trade_result(request, retcode, comment, command=None, *, command_id=None, key=None, error=None):
+    command = command or {}
+    result = OrderSendResult(
+        retcode, _trade_result_number(command, "dealId", int), _trade_result_number(command, "orderId", int),
+        _trade_result_number(command, "volume", float), _trade_result_number(command, "price", float),
+        _trade_result_number(command, "bid", float), _trade_result_number(command, "ask", float),
+        comment, 0, _trade_result_number(command, "retcodeExternal", int), request,
     )
+    result.command_id = command_id
+    result.idempotency_key = key
+    _error.set((error, comment) if error is not None else (RES_S_OK, "Success"))
+    return result
+
+
+def _command_id(payload, error):
+    command_id = payload.get("commandId") or error.get("commandId") or _object(error.get("details")).get("commandId")
+    if isinstance(command_id, str) and re.fullmatch(r"[A-Za-z0-9_-]+", command_id):
+        return command_id
+    return None
+
+
+def _trade_response(status, response):
+    payload = _object(response)
+    error = _object(payload.get("error"))
+    outcome = payload.get("outcome")
+    if status == 202 or outcome == "commit_unknown" or error.get("code") in ("commit_unknown", "request_timeout"):
+        return "commit_unknown", payload, error
+    if outcome == "unresolved":
+        return outcome, payload, error
+    if 200 <= status < 300 and outcome in ("accepted", "rejected"):
+        return outcome, payload, error
+    if status in (408, 500, 502, 503, 504) or 200 <= status < 300:
+        return "commit_unknown", payload, error
+    return "refused", payload, error
+
+
+def _poll_trade(client, path, command_id, retry_after, command):
+    deadline = time.monotonic() + 15
+    for _ in range(4):
+        try:
+            delay = float(retry_after)
+        except (ValueError, TypeError, OverflowError):
+            delay = 1.5
+        if not math.isfinite(delay) or time.monotonic() + delay > deadline:
+            break
+        time.sleep(max(0, delay))
+        try:
+            status, response, retry_after = client.exchange("GET", f"{path}/commands/{command_id}")
+        except _trade_network_errors:
+            retry_after = None
+            continue
+        outcome, latest, _ = _trade_response(status, response)
+        if latest.get("commandId") == command_id and outcome != "refused":
+            command = latest
+            if outcome != "commit_unknown":
+                return outcome, command
+    return "commit_unknown", command
 
 
 def order_send(request):
-    _trading_unavailable("order_send")
+    """Send one mutation and reconcile uncertain results using command reads."""
+    fields = request.copy() if isinstance(request, dict) else {}
+    original = TradeRequest(**{field: fields[field] for field in TradeRequest._fields if field in fields})
+    key = uuid4().hex
+    try:
+        if not isinstance(request, dict):
+            _invalid("request must be a dictionary.")
+        client, account = _require_connection()
+        method, endpoint, body = _trade_mutation(client, account, fields, key[:24])
+    except _TradeFailure as exc:
+        retcode, message = exc.args
+        return _trade_result(original, retcode, message, error=RES_E_INVALID_PARAMS)
+    except _Failure as exc:
+        code, message = exc.args
+        return _trade_result(original, TRADE_RETCODE_INVALID, message, error=code)
+    except FiveSocketError as exc:
+        message = exc.message or f"HTTP {exc.status} during position verification."
+        retcode = _trade_refusal(exc.code, message)
+        return _trade_result(original, retcode, message, error=_http_errors.get(exc.code, RES_E_FAIL))
+    except (*_trade_network_errors, KeyError):
+        return _trade_result(
+            original, TRADE_RETCODE_CONNECTION, "Position verification was unavailable.",
+            error=RES_E_INTERNAL_FAIL_RECEIVE,
+        )
+
+    path = f"/v1/accounts/{quote(account, safe='')}/execution"
+    try:
+        status, response, retry_after = client.exchange(method, f"{path}/{endpoint}", body, key)
+    except _trade_network_errors:
+        status, response, retry_after = 504, None, None
+    outcome, command, error = _trade_response(status, response)
+    command_id = _command_id(command, error)
+    if outcome == "commit_unknown" and command_id:
+        outcome, command = _poll_trade(client, path, command_id, retry_after, command)
+
+    if outcome in ("commit_unknown", "unresolved"):
+        comment = command.get("retcodeDescription") or error.get("message") or "No final execution response was received."
+        return _trade_result(
+            original, TRADE_RETCODE_COMMIT_UNKNOWN, f"Execution outcome unknown. {comment}", command,
+            command_id=command_id, key=key, error=RES_E_INTERNAL_FAIL_TIMEOUT,
+        )
+    if outcome == "refused":
+        message = error.get("message") or f"HTTP {status}"
+        code = error.get("code")
+        return _trade_result(
+            original, _trade_refusal(code, message), message, command_id=command_id, key=key,
+            error=_http_errors.get(code, RES_E_FAIL),
+        )
+    message = command.get("retcodeDescription") or f"Execution {outcome}."
+    retcode = command.get("retcode")
+    if type(retcode) is not int:
+        retcode = None
+    code = command.get("errorCode")
+    if outcome == "rejected" and (retcode is None or retcode in _trade_success):
+        retcode = _trade_refusal(code, message)
+    if outcome == "accepted" and retcode is None:
+        retcode = {
+            "placed": TRADE_RETCODE_PLACED, "partially_filled": TRADE_RETCODE_DONE_PARTIAL,
+        }.get(command.get("status"), TRADE_RETCODE_DONE)
+    return _trade_result(
+        original, retcode, message, command, command_id=command_id, key=key,
+        error=None if outcome == "accepted" else _http_errors.get(code, RES_E_FAIL),
+    )
 
 
 def order_check(request):
-    _trading_unavailable("order_check")
+    _unsupported("order_check", "the API does not expose a standalone broker pre-check.")
