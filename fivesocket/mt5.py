@@ -865,7 +865,10 @@ def _trade_integer(value, field, maximum):
 
 def _trade_decimal(value, field, retcode, *, allow_zero=False):
     try:
-        number = Decimal(str(value))
+        if isinstance(value, (str, Decimal, int)) and not isinstance(value, bool):
+            number = Decimal(str(value))
+        else:
+            number = Decimal(repr(round(float(value), 8)))
         wire_number = float(number)
         if number.is_finite() and math.isfinite(wire_number):
             if wire_number > 0:
@@ -951,6 +954,18 @@ def _verify_trade_position(client, account, ticket, request, side=None):
         raise _TradeFailure(TRADE_RETCODE_INVALID_ORDER, "The close type must be opposite the position side.")
 
 
+def _verify_trade_order(client, account, ticket, request):
+    if request.get("symbol", "") == "":
+        return
+    symbol = _trade_symbol(request)
+    orders = _get(client, account, "execution/orders")["data"]
+    order = next((row for row in orders if str(row.get("id")) == str(ticket)), None)
+    if order is None:
+        raise _TradeFailure(TRADE_RETCODE_INVALID_ORDER, "The order ticket is not a working order.")
+    if order.get("symbol") != symbol:
+        raise _TradeFailure(TRADE_RETCODE_INVALID, "symbol does not match the order ticket.")
+
+
 def _trade_submission(client, account, request, client_order_id, pending):
     allowed = {"type", "symbol", "volume", "deviation", "type_filling"}
     closing = not pending and request.get("position", 0) != 0
@@ -1018,10 +1033,13 @@ def _trade_mutation(client, account, request, client_order_id):
             if field in request:
                 body[argument] = _trade_decimal(request[field], field, TRADE_RETCODE_INVALID_PRICE)
         if body:
+            _verify_trade_order(client, account, ticket, request)
             return "PATCH", f"orders/{ticket}", body
     elif action == TRADE_ACTION_REMOVE:
         _trade_fields(request, {"order", "symbol"})
-        return "DELETE", f"orders/{_identifier(request.get('order'))}", None
+        ticket = _identifier(request.get("order"))
+        _verify_trade_order(client, account, ticket, request)
+        return "DELETE", f"orders/{ticket}", None
     else:
         raise _TradeFailure(TRADE_RETCODE_INVALID_ORDER, f"Trade action {action} is unsupported.")
     raise _TradeFailure(TRADE_RETCODE_INVALID, "Provide at least one change.")
@@ -1086,7 +1104,7 @@ def _trade_response(status, response):
         return outcome, payload, error
     if 200 <= status < 300 and outcome in ("accepted", "rejected"):
         return outcome, payload, error
-    if status in (408, 500, 502, 503, 504) or 200 <= status < 300:
+    if status == 408 or status >= 500 or 200 <= status < 300:
         return "commit_unknown", payload, error
     return "refused", payload, error
 
@@ -1143,7 +1161,7 @@ def order_send(request):
     path = f"/v1/accounts/{quote(account, safe='')}/execution"
     try:
         status, response, retry_after = client.exchange(method, f"{path}/{endpoint}", body, key)
-    except _trade_network_errors:
+    except Exception:
         status, response, retry_after = 504, None, None
     outcome, command, error = _trade_response(status, response)
     command_id = _command_id(command, error)
@@ -1170,6 +1188,13 @@ def order_send(request):
     code = command.get("errorCode")
     if outcome == "rejected" and (retcode is None or retcode in _trade_success):
         retcode = _trade_refusal(code, message)
+    if (outcome == "accepted" and endpoint == "orders" and command.get("status") in ("expired", "canceled")
+            and not command.get("dealId")):
+        command = {**command, "volume": 0}
+        return _trade_result(
+            original, TRADE_RETCODE_CANCEL, f"The order ended as {command['status']} without a confirmed fill.", command,
+            command_id=command_id, key=key, error=RES_E_FAIL,
+        )
     if outcome == "accepted" and retcode is None:
         retcode = {
             "placed": TRADE_RETCODE_PLACED, "partially_filled": TRADE_RETCODE_DONE_PARTIAL,
