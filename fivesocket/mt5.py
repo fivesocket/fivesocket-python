@@ -1010,7 +1010,7 @@ def _trade_mutation(client, account, request, client_order_id):
             _verify_trade_position(client, account, ticket, request)
             return "PATCH", f"positions/{ticket}", body
     elif action == TRADE_ACTION_MODIFY:
-        _trade_fields(request, {"order", "price", "stoplimit", "sl", "tp", "type_time", "expiration"})
+        _trade_fields(request, {"order", "symbol", "price", "stoplimit", "sl", "tp", "type_time", "expiration"})
         ticket = _identifier(request.get("order"))
         _trade_protection(request, body, patch=True)
         _trade_timing_fields(request, body)
@@ -1020,7 +1020,7 @@ def _trade_mutation(client, account, request, client_order_id):
         if body:
             return "PATCH", f"orders/{ticket}", body
     elif action == TRADE_ACTION_REMOVE:
-        _trade_fields(request, {"order"})
+        _trade_fields(request, {"order", "symbol"})
         return "DELETE", f"orders/{_identifier(request.get('order'))}", None
     else:
         raise _TradeFailure(TRADE_RETCODE_INVALID_ORDER, f"Trade action {action} is unsupported.")
