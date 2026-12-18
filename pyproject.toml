@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fivesocket"
-version = "0.2.1"
+version = "0.2.2"
 description = "Read and trade on MetaTrader 5 accounts from Python on Linux and macOS through the FiveSocket REST API."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.txt"]
 authors = [{ name = "FiveSocket", email = "hello@fivesocket.com" }]
 keywords = ["metatrader5", "mt5", "metatrader5-python", "linux", "macos", "forex", "rest-api"]
 classifiers = [

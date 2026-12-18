@@ -131,4 +131,4 @@ PYTHONPATH=. python tests/live_read_check.py --symbol EURUSD
 
 Unit tests use a local fake HTTP server. The second command explicitly runs the live read check with the configured environment key and account. It prints shapes and error codes. Install the NumPy extra to exercise candle reads.
 
-MIT license. See [LICENSE](LICENSE).
+MIT license. See [LICENSE](LICENSE). Constant and function names follow the interface of the MetaTrader5 package by MetaQuotes Ltd.; its MIT notice is in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt). MetaTrader is a trademark of MetaQuotes Ltd.
