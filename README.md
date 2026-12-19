@@ -15,7 +15,7 @@ With FiveSocket on Linux or macOS:
 ```python
 import fivesocket.mt5 as mt5
 
-if not mt5.initialize():
+if not mt5.initialize(account_id="demo"):
     raise RuntimeError(mt5.last_error())
 
 try:
@@ -27,12 +27,12 @@ finally:
     mt5.shutdown()
 ```
 
-Your existing read code keeps its function names and field names. The terminal runs on FiveSocket's side, so there is no Windows PC, VPS or Wine to set up.
+Supported calls keep their MT5 function and field names. The terminal runs on FiveSocket's side, so there is no Windows PC, VPS or Wine to set up.
 
 ## Get a key and read an account
 
 1. Open the [built-in demo](https://app.fivesocket.com/demo?flow=signUp), sign up and confirm your email. The demo has sample data and needs no MT5 login or card.
-2. Select **Issue read-only key** and copy the key. It is shown once.
+2. With the demo on, workspace owners and admins can select **Issue read-only key**, then **Issue key**. Copy it now. If the button is missing, use an existing key with `data:read` or ask your workspace admin for read access.
 3. Install the package and run the code above:
 
 ```bash
@@ -40,7 +40,7 @@ pip install 'fivesocket[numpy]'
 export FIVESOCKET_KEY="mt5_live_..."
 ```
 
-With no linked account, `initialize()` selects the demo. For live data, [link your MT5 account](https://app.fivesocket.com/accounts/link) and set `FIVESOCKET_ACCOUNT_ID` to its ID.
+For live data, [link your MT5 account](https://app.fivesocket.com/accounts/link) and replace `"demo"` with its ID in `initialize()`.
 
 FiveSocket makes this package. It is not affiliated with or endorsed by MetaQuotes.
 
