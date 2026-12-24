@@ -55,7 +55,7 @@ class FiveSocket:
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Accept": "application/json",
-            "User-Agent": "fivesocket-python/0.2.1",
+            "User-Agent": "fivesocket-python/0.2.4",
         }
         data: bytes | None = None
         if body is not None:
@@ -71,6 +71,10 @@ class FiveSocket:
                 parsed = json.loads(raw) if raw else None
                 if with_status:
                     return resp.status, parsed, resp.headers.get("Retry-After")
+                if method == "GET" and "/execution/" not in path and resp.status == 202 and isinstance(parsed, dict):
+                    pending = parsed.get("error")
+                    if isinstance(pending, dict):
+                        raise FiveSocketError(202, pending.get("code"), str(pending.get("message") or "The account is not ready yet. Try again shortly."), parsed)
                 return parsed
         except urllib.error.HTTPError as err:
             raw = err.read().decode("utf-8", errors="replace")

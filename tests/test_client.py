@@ -6,7 +6,8 @@ from fivesocket import FiveSocket, FiveSocketError
 
 
 class FakeResponse:
-    def __init__(self, payload: dict):
+    def __init__(self, payload: dict, status: int = 200):
+        self.status = status
         self._raw = json.dumps(payload).encode("utf-8")
 
     def read(self) -> bytes:
@@ -42,6 +43,16 @@ class ClientTests(unittest.TestCase):
         self.assertIn("timeframe=M15", captured["url"])
         self.assertIn("count=50", captured["url"])
         self.assertEqual(captured["auth"], "Bearer mt5_live_test")
+
+    def test_a_starting_account_is_an_error_not_data(self):
+        client = FiveSocket(api_key="mt5_live_test")
+        pending = {"error": {"code": "account_warming", "message": "The account is starting"}}
+        with patch("urllib.request.urlopen", return_value=FakeResponse(pending, 202)):
+            with self.assertRaises(FiveSocketError) as raised:
+                client.get_balance("acc_123")
+            self.assertEqual(raised.exception.status, 202)
+            self.assertEqual(raised.exception.code, "account_warming")
+            self.assertEqual(client.get_command("acc_123", "cmd_99"), pending)
 
     def test_submit_order_polls_commit_unknown(self):
         client = FiveSocket(api_key="mt5_live_test")
