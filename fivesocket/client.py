@@ -108,8 +108,30 @@ class FiveSocket:
     def list_trades(self, account_id: str, limit: int | None = None) -> Any:
         return self._request("GET", f"/v1/accounts/{account_id}/trades", params={"limit": limit})
 
-    def list_symbols(self, account_id: str, search: str | None = None) -> Any:
-        return self._request("GET", f"/v1/accounts/{account_id}/symbols", params={"search": search})
+    def list_symbols(
+        self,
+        account_id: str,
+        symbols: str | list[str] | tuple[str, ...] | None = None,
+        search: str | None = None,
+    ) -> Any:
+        joined = ",".join(symbols) if isinstance(symbols, (list, tuple)) else symbols
+        return self._request(
+            "GET",
+            f"/v1/accounts/{account_id}/symbols",
+            params={"symbols": joined, "search": search},
+        )
+
+    def list_execution_symbols(
+        self,
+        account_id: str,
+        symbols: str | list[str] | tuple[str, ...] | None = None,
+    ) -> Any:
+        joined = ",".join(symbols) if isinstance(symbols, (list, tuple)) else symbols
+        return self._request(
+            "GET",
+            f"/v1/accounts/{account_id}/execution/symbols",
+            params={"symbols": joined},
+        )
 
     def get_candles(
         self,

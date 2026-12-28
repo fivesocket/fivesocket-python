@@ -30,10 +30,32 @@ CAPABILITIES = {
     "tradeAllowed": False, "tradeExpert": True, "tradeMode": 0, "marginMode": 2,
     "fifoClose": False, "limitOrders": 200,
 }
+COMMISSION = {
+    "status": "available",
+    "roundTripPerLot": {"amount": "7", "currency": "USD"},
+    "currencyDigits": 2,
+    "rules": [{
+        "charged": "instant",
+        "entry": "in_out",
+        "direction": "both",
+        "appliesTo": "all",
+        "rangeBy": "volume",
+        "tiers": [{
+            "mode": "money",
+            "currency": "USD",
+            "per": "volume",
+            "value": "3.5",
+            "min": "0",
+            "max": "0",
+            "from": "0",
+            "to": "1000",
+        }],
+    }],
+}
 SYMBOL = {
     "symbol": "EURUSD", "digits": 5, "point": "0.00001", "contractSize": "100000",
     "tickValue": "1", "tickSize": "0.00001", "currencyBase": "EUR",
-    "currencyProfit": "USD", "currencyMargin": "EUR",
+    "currencyProfit": "USD", "currencyMargin": "EUR", "commission": COMMISSION,
 }
 EXEC_SYMBOL = SYMBOL | {
     "bid": "1.11", "ask": "1.12", "spreadPoints": 1000, "volumeStep": "0.01",
@@ -141,7 +163,7 @@ class MT5Tests(unittest.TestCase):
             return 200, CAPABILITIES
         if endpoint == "positions":
             other = POSITION | {"id": "32", "symbol": "XAUUSD", "side": "sell"}
-            return 200, {"positions": [POSITION, other], "serverClockOffsetSeconds": 7200}
+            return 200, {"positions": [POSITION | {"commission": "-0.04"}, other], "serverClockOffsetSeconds": 7200}
         if endpoint == "execution/orders":
             return 200, {"data": [ORDER | {"rawState": 1, "doneAt": None}], "serverClockOffsetSeconds": None}
         if endpoint == "execution/orders/41":
@@ -236,6 +258,10 @@ class MT5Tests(unittest.TestCase):
         self.assertEqual(result.trade_calc_mode, 0)
         self.assertIsNone(result.margin_initial)
         self.assertEqual(result.trade_tick_value_loss, 1.01)
+        self.assertEqual(result.commission, COMMISSION)
+        self.assertEqual(mt5.symbol_info_commissions("EURUSD"), COMMISSION)
+        self.assertIsNone(mt5.symbol_info_commissions("MISSING"))
+        self.assertEqual(mt5.last_error()[0], mt5.RES_E_NOT_FOUND)
         self.assertIsNone(result.select)
         tick = mt5.symbol_info_tick("EURUSD")
         self.assertEqual(tick._asdict(), {
@@ -256,6 +282,9 @@ class MT5Tests(unittest.TestCase):
         self.assertEqual(position.identifier, 31)
         self.assertEqual(position.magic, 2**64 - 1)
         self.assertEqual(position.time_msc, EPOCH * 1000 + 123)
+        self.assertEqual(position.commission, -0.04)
+        other_position = mt5.positions_get(ticket=32)[0]
+        self.assertIsNone(other_position.commission)
         self.assertIsNone(position.time_update)
         self.assertEqual(mt5.positions_get("EURUSD", ticket=999), (position,))
         self.assertEqual(mt5.positions_get(group="*,!*USD,EUR*"), (position,))
