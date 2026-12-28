@@ -230,6 +230,14 @@ class MT5Tests(unittest.TestCase):
 
     def test_symbols_and_partial_quote(self):
         self.initialize()
+        self.responses["/v1/accounts/demo/symbols/list"] = lambda query: (
+            (200, {"data": [{"symbol": "XAUUSDm", "description": "Gold", "path": "Metals\\XAUUSDm", "tradable": True, "tradeMode": 4}], "total": 2, "nextCursor": None})
+            if query.get("cursor") == ["c1"]
+            else (200, {"data": [{"symbol": "EURUSD", "description": "Euro", "path": "Forex\\EURUSD", "tradable": True, "tradeMode": 4}], "total": 2, "nextCursor": "c1"})
+        )
+        self.assertEqual(mt5.symbols_total(), 2)
+        self.assertEqual([s.name for s in mt5.symbols_get()], ["EURUSD", "XAUUSDm"])
+        self.assertEqual([s.name for s in mt5.symbols_get("*XAU*")], ["XAUUSDm"])
         self.assertEqual(mt5.symbols_get("EURUSD,MISSING")[0].name, "EURUSD")
         result = mt5.symbol_info(symbol="EURUSD")
         self.assertEqual(result._asdict()["bid"], 1.11)
@@ -368,9 +376,6 @@ class MT5Tests(unittest.TestCase):
             (mt5.order_calc_profit, (0, "EURUSD", 1, 1, 2), {}),
             (mt5.terminal_info, (), {}),
             (mt5.version, (), {}),
-            (mt5.symbols_total, (), {}),
-            (mt5.symbols_get, ("*",), {}),
-            (mt5.symbols_get, (), {}),
             (mt5.symbol_select, ("EURUSD", True), {}),
             (mt5.copy_ticks_from, ("EURUSD", EPOCH, 1, mt5.COPY_TICKS_ALL), {}),
             (mt5.copy_ticks_range, ("EURUSD", EPOCH, END, mt5.COPY_TICKS_ALL), {}),

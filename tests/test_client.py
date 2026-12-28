@@ -86,6 +86,29 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(ctx.exception.status, 409)
         self.assertEqual(ctx.exception.code, "prop_limit_exceeded")
 
+    def test_list_symbols_calls_symbol_list_endpoint(self):
+        client = FiveSocket(api_key="mt5_live_test")
+        urls = []
+
+        def fake_urlopen(req, timeout=30.0):
+            urls.append(req.full_url)
+            return FakeResponse({"data": [{"symbol": "XAUUSDm"}], "total": 1, "nextCursor": None})
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            res = client.list_symbols("acc_123", search="gold", limit=10, cursor="c1")
+            client.get_symbols("acc_123", ["EURUSD", "XAUUSDm"])
+            client.list_symbols("acc_123", ["EURUSD", "XAUUSDm"])
+            client.list_symbols("acc_123", symbols=["EURUSD", "XAUUSDm"])
+
+        self.assertEqual(res["total"], 1)
+        self.assertIn("/v1/accounts/acc_123/symbols/list?", urls[0])
+        self.assertIn("search=gold", urls[0])
+        self.assertIn("limit=10", urls[0])
+        self.assertIn("cursor=c1", urls[0])
+        self.assertIn("/v1/accounts/acc_123/symbols?symbols=EURUSD%2CXAUUSDm", urls[1])
+        self.assertIn("/v1/accounts/acc_123/symbols?symbols=EURUSD%2CXAUUSDm", urls[2])
+        self.assertIn("/v1/accounts/acc_123/symbols?symbols=EURUSD%2CXAUUSDm", urls[3])
+
 
 if __name__ == "__main__":
     unittest.main()
