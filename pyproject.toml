@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fivesocket"
-version = "0.2.5"
+version = "0.2.6"
 description = "MetaTrader 5 (MT5) REST API client for Python on Linux and macOS: read and trade on MT5 accounts through FiveSocket."
 readme = "README.md"
 requires-python = ">=3.10"

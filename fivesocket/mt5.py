@@ -303,13 +303,13 @@ SymbolInfo = namedtuple("SymbolInfo", """
     price_change price_volatility price_theoretical price_greeks_delta price_greeks_theta
     price_greeks_gamma price_greeks_vega price_greeks_rho price_greeks_omega price_sensitivity
     basis category currency_base currency_profit currency_margin bank description exchange formula
-    isin name page path
+    isin name page path commission
 """)
 
 Tick = namedtuple("Tick", "time bid ask last volume time_msc flags volume_real")
 TradePosition = namedtuple("TradePosition", """
     ticket time time_msc time_update time_update_msc type magic identifier reason volume
-    price_open sl tp price_current swap profit symbol comment external_id
+    price_open sl tp price_current swap profit symbol comment external_id commission
 """)
 TradeOrder = namedtuple("TradeOrder", """
     ticket time_setup time_setup_msc time_done time_done_msc time_expiration type type_time
@@ -392,7 +392,7 @@ def _symbol(row, offset=None):
     values = {
         "name": row["symbol"], "digits": row["digits"], "description": row.get("description"),
         "currency_base": row.get("currencyBase"), "currency_profit": row.get("currencyProfit"),
-        "currency_margin": row.get("currencyMargin"),
+        "currency_margin": row.get("currencyMargin"), "commission": row.get("commission"),
     }
     for field, key in (
         ("point", "point"), ("trade_tick_value", "tickValue"), ("trade_tick_size", "tickSize"),
@@ -447,6 +447,16 @@ def symbol_info(symbol):
     if result is None:
         raise _Failure(RES_E_NOT_FOUND, "symbol_info: symbol not found")
     return result
+
+
+@_api_call()
+def symbol_info_commissions(symbol):
+    if not isinstance(symbol, str) or not symbol.strip() or len(symbol) > 64 or "," in symbol:
+        _invalid("Pass one exact symbol name.")
+    observation = _read("symbols", {"symbols": symbol})
+    if not observation["data"]:
+        raise _Failure(RES_E_NOT_FOUND, "symbol_info_commissions: symbol not found")
+    return observation["data"][0].get("commission")
 
 
 @_api_call()
@@ -517,6 +527,7 @@ def _position(row):
         "price_open": _source(row, "openPrice"), "price_current": _source(row, "currentPrice"),
         "sl": _source(row, "stopLoss"), "tp": _source(row, "takeProfit"),
         "symbol": row["symbol"], "comment": row.get("comment"),
+        "commission": _source(row, "commission"),
         **{key: _source(row, key) for key in ("volume", "swap", "profit")},
     })
 

@@ -55,7 +55,7 @@ class FiveSocket:
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Accept": "application/json",
-            "User-Agent": "fivesocket-python/0.2.5",
+            "User-Agent": "fivesocket-python/0.2.6",
         }
         data: bytes | None = None
         if body is not None:
@@ -141,6 +141,14 @@ class FiveSocket:
         return self._request(
             "GET",
             f"/v1/accounts/{account_id}/symbols",
+            params={"symbols": joined},
+        )
+
+    def list_execution_symbols(self, account_id: str, symbols: str | list[str] | tuple[str, ...]) -> Any:
+        joined = symbols if isinstance(symbols, str) else ",".join(symbols)
+        return self._request(
+            "GET",
+            f"/v1/accounts/{account_id}/execution/symbols",
             params={"symbols": joined},
         )
 

@@ -86,6 +86,35 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(ctx.exception.status, 409)
         self.assertEqual(ctx.exception.code, "prop_limit_exceeded")
 
+    def test_symbols_execution_symbols_and_positions_preserve_commission(self):
+        client = FiveSocket(api_key="mt5_live_test")
+        seen = []
+        commission = {
+            "status": "available",
+            "roundTripPerLot": {"amount": "7", "currency": "USD"},
+            "currencyDigits": 2,
+            "rules": [],
+        }
+
+        def fake_urlopen(req, timeout=30.0):
+            seen.append(req.full_url)
+            if "/execution/symbols" in req.full_url:
+                return FakeResponse({"data": [{"symbol": "EURUSD", "commission": commission}], "missing": []})
+            if "/symbols" in req.full_url:
+                return FakeResponse({"data": [{"symbol": "EURUSD", "commission": commission}], "missing": []})
+            return FakeResponse({"positions": [{"id": "101", "symbol": "EURUSD", "commission": "-0.04"}]})
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            symbols = client.list_symbols("acc_123", symbols=["EURUSD", "XAUUSD"])
+            exec_symbols = client.list_execution_symbols("acc_123", symbols=["EURUSD"])
+            positions = client.list_positions("acc_123")
+
+        self.assertEqual(symbols["data"][0]["commission"], commission)
+        self.assertEqual(exec_symbols["data"][0]["commission"], commission)
+        self.assertEqual(positions["positions"][0]["commission"], "-0.04")
+        self.assertIn("symbols=EURUSD%2CXAUUSD", seen[0])
+        self.assertIn("/v1/accounts/acc_123/execution/symbols?symbols=EURUSD", seen[1])
+
     def test_list_symbols_calls_symbol_list_endpoint(self):
         client = FiveSocket(api_key="mt5_live_test")
         urls = []

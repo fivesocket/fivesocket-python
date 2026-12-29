@@ -61,6 +61,7 @@ FiveSocket makes this package. It is not affiliated with or endorsed by MetaQuot
 | Partial | `initialize`, `login` | Select and verify linked accounts over HTTPS. |
 | Partial | `account_info` | Balance and account metadata. A key with `trading:execute` can also read the broker's account trade/margin modes, permissions, FIFO flag and order limit. |
 | Partial | `symbol_info`, `symbols_get`, `symbols_total` | `symbols_total()` and `symbols_get()` (with or without wildcard/exclusion masks) read the account symbol list (`name`, `description`, `path`, `trade_mode`). Passing exact comma-separated names to `symbols_get(group="EURUSD,XAUUSD")` or `symbol_info("EURUSD")` returns full specifications (plus quotes with `trading:execute`). |
+| Partial | `symbol_info_commissions` | The broker's commission rules for one symbol as a dictionary (`status`, `roundTripPerLot`, `currencyDigits`, `rules`), also as `commission` on `symbol_info`. A missing value means unknown, never free. See [Symbol commissions](https://docs.fivesocket.com/#commissions). |
 | Partial | `symbol_info_tick` | Latest bid, ask and their timestamp via the execution-symbol read. Requires `trading:execute`. Last trade price, volume and tick flags are unavailable. |
 | Supported | `positions_total`, `orders_total` | Counts live positions and working orders. Working-order reads require `trading:execute`. |
 | Partial | `positions_get`, `orders_get` | Filter by `symbol=`, `group=` or `ticket=`. Working-order reads require `trading:execute`. |
