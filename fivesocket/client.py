@@ -55,7 +55,7 @@ class FiveSocket:
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Accept": "application/json",
-            "User-Agent": "fivesocket-python/0.2.4",
+            "User-Agent": "fivesocket-python/0.2.5",
         }
         data: bytes | None = None
         if body is not None:
@@ -111,22 +111,41 @@ class FiveSocket:
     def list_symbols(
         self,
         account_id: str,
+        search: str | list[str] | tuple[str, ...] | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+        *,
         symbols: str | list[str] | tuple[str, ...] | None = None,
-        search: str | None = None,
     ) -> Any:
-        joined = ",".join(symbols) if isinstance(symbols, (list, tuple)) else symbols
+        if symbols is not None:
+            return self.get_symbols(account_id, symbols)
+        if isinstance(search, (list, tuple)):
+            return self.get_symbols(account_id, search)
+        return self._request(
+            "GET",
+            f"/v1/accounts/{account_id}/symbols/list",
+            params={"search": search, "limit": limit, "cursor": cursor},
+        )
+
+    def search_symbols(
+        self,
+        account_id: str,
+        search: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Any:
+        return self.list_symbols(account_id, search=search, limit=limit, cursor=cursor)
+
+    def get_symbols(self, account_id: str, symbols: str | list[str] | tuple[str, ...]) -> Any:
+        joined = symbols if isinstance(symbols, str) else ",".join(symbols)
         return self._request(
             "GET",
             f"/v1/accounts/{account_id}/symbols",
-            params={"symbols": joined, "search": search},
+            params={"symbols": joined},
         )
 
-    def list_execution_symbols(
-        self,
-        account_id: str,
-        symbols: str | list[str] | tuple[str, ...] | None = None,
-    ) -> Any:
-        joined = ",".join(symbols) if isinstance(symbols, (list, tuple)) else symbols
+    def list_execution_symbols(self, account_id: str, symbols: str | list[str] | tuple[str, ...]) -> Any:
+        joined = symbols if isinstance(symbols, str) else ",".join(symbols)
         return self._request(
             "GET",
             f"/v1/accounts/{account_id}/execution/symbols",

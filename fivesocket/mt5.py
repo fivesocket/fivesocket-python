@@ -359,16 +359,32 @@ def account_info():
     return _record(AccountInfo, values)
 
 
+def _symbol_list_rows():
+    cursor = None
+    while True:
+        page = _read("symbols/list", {"limit": 1000, "cursor": cursor})
+        for row in page["data"]:
+            yield row
+        cursor = page.get("nextCursor")
+        if cursor is None:
+            break
+
+
+def _symbol_list_entry(row):
+    return _record(SymbolInfo, {
+        "name": row["symbol"],
+        "description": row.get("description"),
+        "path": row.get("path"),
+        "trade_mode": _source(row, "tradeMode", int),
+    })
+
+
 def _symbol_names(group):
-    if group is None:
-        _unsupported("symbols_get", "the API requires exact symbol names and cannot enumerate the catalog.")
     if not isinstance(group, str):
         _invalid("group must contain comma-separated exact symbol names.")
     names = tuple(dict.fromkeys(part.strip() for part in group.split(",")))
     if any(not name or len(name) > 64 for name in names):
         _invalid("Each symbol name must contain 1 to 64 characters.")
-    if any("*" in name or name.startswith("!") for name in names):
-        _unsupported("symbols_get", "wildcard and exclusion filters require a catalog the API does not expose.")
     return names
 
 
@@ -413,6 +429,13 @@ def _symbols(names):
 
 @_api_call()
 def symbols_get(group=None):
+    if group is None:
+        return tuple(_symbol_list_entry(row) for row in _symbol_list_rows())
+    if not isinstance(group, str):
+        _invalid("group must be a comma-separated string.")
+    if any("*" in part or part.strip().startswith("!") for part in group.split(",")):
+        patterns = _group_patterns(group)
+        return tuple(_symbol_list_entry(row) for row in _symbol_list_rows() if _matches(row["symbol"], patterns))
     return tuple(_symbols(_symbol_names(group)))
 
 
@@ -780,8 +803,9 @@ def version():
     _unsupported("version", "the API does not expose the selected terminal's version and release date.")
 
 
+@_api_call()
 def symbols_total():
-    _unsupported("symbols_total", "the API does not expose the symbol catalog or its size.")
+    return int(_read("symbols/list", {"limit": 1})["total"])
 
 
 def symbol_select(symbol, enable=True):

@@ -60,13 +60,14 @@ FiveSocket makes this package. It is not affiliated with or endorsed by MetaQuot
 | Supported | `shutdown`, `last_error` | Local selection and error state. |
 | Partial | `initialize`, `login` | Select and verify linked accounts over HTTPS. |
 | Partial | `account_info` | Balance and account metadata. A key with `trading:execute` can also read the broker's account trade/margin modes, permissions, FIFO flag and order limit. |
-| Partial | `symbol_info`, `symbols_get` | Supply exact names. For example, `symbols_get(group="EURUSD,XAUUSD")`. A key with `trading:execute` also gets available quote and execution specifications. |
+| Partial | `symbol_info`, `symbols_get`, `symbols_total` | `symbols_total()` and `symbols_get()` (with or without wildcard/exclusion masks) read the account symbol list (`name`, `description`, `path`, `trade_mode`). Passing exact comma-separated names to `symbols_get(group="EURUSD,XAUUSD")` or `symbol_info("EURUSD")` returns full specifications (plus quotes with `trading:execute`). |
+| Partial | `symbol_info_commissions` | The broker's commission rules for one symbol as a dictionary (`status`, `roundTripPerLot`, `currencyDigits`, `rules`), also as `commission` on `symbol_info`. A missing value means unknown, never free. See [Symbol commissions](https://docs.fivesocket.com/#commissions). |
 | Partial | `symbol_info_tick` | Latest bid, ask and their timestamp via the execution-symbol read. Requires `trading:execute`. Last trade price, volume and tick flags are unavailable. |
 | Supported | `positions_total`, `orders_total` | Counts live positions and working orders. Working-order reads require `trading:execute`. |
 | Partial | `positions_get`, `orders_get` | Filter by `symbol=`, `group=` or `ticket=`. Working-order reads require `trading:execute`. |
 | Partial | `history_deals_get`, `history_deals_total`, `history_orders_get`, `history_orders_total` | Read a date range with optional `group=` on get calls. Totals count the rows returned by the REST observations. Get calls also accept order `ticket=`, or `position=` with a date range. |
 | Partial | `copy_rates_from`, `copy_rates_from_pos`, `copy_rates_range` | Completed bars, with NumPy. Only M1, M5, M15, H1, H4 and D1 are available. |
-| Unsupported | `symbols_total`, `symbols_get()` or wildcard/exclusion symbol groups, `symbol_select` | The API takes exact names and has no catalog enumeration or Market Watch controls. |
+| Unsupported | `symbol_select` | The API has no Market Watch controls. |
 | Unsupported | `terminal_info`, `version` | The API provides no terminal configuration, local paths or terminal version tuple. |
 | Unsupported | `copy_ticks_from`, `copy_ticks_range`, `market_book_add`, `market_book_get`, `market_book_release` | The API has no tick history or market depth. |
 | Unsupported | `order_calc_margin`, `order_calc_profit` | The API does not expose MT5's broker calculators. |
@@ -113,7 +114,7 @@ Each mutation uses a fresh `Idempotency-Key`. On an uncertain response with a co
 Pass `initialize(transport=callable, account_id=...)` to supply a transport for reads, writes and reconciliation. The callable receives `(method: str, path: str, body: dict | None, idempotency_key: str | None)` and returns `(status: int, parsed_json)`, including for HTTP errors. The path is relative to the API origin and includes any query string. The callable handles authentication and timeouts and should issue each requested mutation once. It may add `retryAfterSeconds` to a parsed command response to pass through a retry delay. With no hook, the module uses its built-in HTTPS client. The transport stays active through `login()` until `shutdown()` or another `initialize()`.
 
 
-The `from fivesocket import FiveSocket` client API is unchanged. See [examples](examples/) and the [FiveSocket REST API documentation](https://docs.fivesocket.com) for direct REST usage.
+The `from fivesocket import FiveSocket` REST client also adds `search_symbols`, `get_symbols`, and pagination (`limit`, `cursor`) on `list_symbols`, while keeping existing `list_symbols` calls with symbol names working as before. See [examples](examples/) and the [FiveSocket REST API documentation](https://docs.fivesocket.com) for direct REST usage.
 
 ## Links
 
